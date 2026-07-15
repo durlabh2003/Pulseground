@@ -1,3 +1,4 @@
+import * as React from 'react';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { ChangeRow, CompetitorAvatar, PriorityPill } from "@/components/intel";
@@ -5,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getWatchlist, triggerCrawl, getAlerts, getWeeklyDigest } from "@/lib/server-actions";
 import { ArrowUpRight, Radio, Zap, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { AreaChart, Area, XAxis, YAxis, Tooltip, Legend, CartesianGrid, ResponsiveContainer } from "recharts";
 
 export const Route = createFileRoute("/")({
   component: Overview,
@@ -50,6 +52,11 @@ function Overview() {
     );
   }
 
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const competitors = watchlistData?.competitors ?? [];
   const kpis = watchlistData?.kpis ?? {
     activeCompetitors: 0,
@@ -59,6 +66,16 @@ function Overview() {
     crawlSuccessRate: 100,
     timeToFirstInsight: "—",
   };
+
+  // Map 12 weeks of data
+  const chartData = Array.from({ length: 12 }, (_, weekIndex) => {
+    const dataPoint: any = { name: `Wk ${weekIndex + 1}` };
+    competitors.forEach((c) => {
+      const trend = Array.isArray(c.activityTrend) ? c.activityTrend : [];
+      dataPoint[c.name] = trend[weekIndex] ?? 0;
+    });
+    return dataPoint;
+  });
 
   const topChanges = (alertsData ?? []).slice(0, 4);
   const weeklyDigest = digestData ?? {
@@ -112,6 +129,80 @@ function Overview() {
           />
         </div>
       </section>
+
+      {/* Activity Trend Chart Section */}
+      {mounted && competitors.length > 0 && (
+        <section className="px-5 md:px-8 py-8 border-b border-border animate-fade-in-up">
+          <div className="flex items-center justify-between mb-6">
+            <div className="flex items-center gap-2">
+              <Zap className="h-4 w-4 text-primary animate-pulse" />
+              <div className="font-display font-semibold text-sm">Competitor Activity Trends</div>
+              <span className="text-[10px] text-mono uppercase tracking-widest text-muted-foreground ml-1">
+                · last 12 weeks
+              </span>
+            </div>
+          </div>
+          <div className="w-full h-[320px] bg-card/30 border border-border/80 rounded-xl p-4 md:p-6 shadow-sm backdrop-blur-md">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <defs>
+                  {competitors.map((c) => (
+                    <linearGradient key={c.id} id={`grad-${c.id}`} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={c.color || "#5E6AD2"} stopOpacity={0.2}/>
+                      <stop offset="95%" stopColor={c.color || "#5E6AD2"} stopOpacity={0}/>
+                    </linearGradient>
+                  ))}
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
+                <XAxis 
+                  dataKey="name" 
+                  stroke="rgba(255,255,255,0.4)" 
+                  fontSize={11} 
+                  tickLine={false} 
+                  axisLine={false} 
+                />
+                <YAxis 
+                  stroke="rgba(255,255,255,0.4)" 
+                  fontSize={11} 
+                  tickLine={false} 
+                  axisLine={false} 
+                  allowDecimals={false}
+                />
+                <Tooltip 
+                  contentStyle={{ 
+                    backgroundColor: "#0B0B0C", 
+                    borderColor: "rgba(255,255,255,0.1)",
+                    borderRadius: "8px",
+                    color: "#fff",
+                    fontSize: "12px",
+                    fontFamily: "monospace"
+                  }}
+                  itemStyle={{ color: "#fff" }}
+                />
+                <Legend 
+                  verticalAlign="top" 
+                  height={36} 
+                  iconType="circle"
+                  iconSize={8}
+                  wrapperStyle={{ fontSize: "11px", fontFamily: "monospace", color: "rgba(255,255,255,0.6)" }} 
+                />
+                {competitors.map((c) => (
+                  <Area
+                    key={c.id}
+                    type="monotone"
+                    dataKey={c.name}
+                    stroke={c.color || "#5E6AD2"}
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill={`url(#grad-${c.id})`}
+                    activeDot={{ r: 4, strokeWidth: 0 }}
+                  />
+                ))}
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3">
         {/* Change feed */}

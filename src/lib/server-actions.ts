@@ -90,6 +90,76 @@ export const addCompetitor = createServerFn({ method: "POST" })
     return { success: true, id };
   });
 
+// Helper to send Slack webhook alert blocks
+async function sendSlackNotification(change: any, competitorName: string) {
+  const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+  if (!webhookUrl) {
+    console.log("Slack Webhook URL not configured. Skipping Slack alert.");
+    return;
+  }
+
+  const payload = {
+    blocks: [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": `🚨 High-Priority Move: ${competitorName}`,
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": `*Category*: ${change.type || "Intel Shift"}\n*Priority*: *${change.priority.toUpperCase()}*\n*Page*: \`${change.page || "/"}\``
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": `*${change.title}*\n\n*Summary*:\n${change.summary}\n\n*Interpretation*:\n${change.interpretation}`
+        }
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": `*Suggested Action*:\n${change.suggestedAction}`
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "⚡ Sent via Pulseground Intelligence Engine"
+          }
+        ]
+      }
+    ]
+  };
+
+  try {
+    const res = await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      console.error(`Slack webhook failed with status ${res.status}`);
+    } else {
+      console.log("Slack webhook alert sent successfully!");
+    }
+  } catch (err) {
+    console.error("Failed to send Slack webhook:", err);
+  }
+}
+
 // 3. Trigger site crawl and run interpretation pass
 export const triggerCrawl = createServerFn({ method: "POST" })
   .validator((competitorId?: string) => competitorId)
@@ -133,8 +203,7 @@ export const triggerCrawl = createServerFn({ method: "POST" })
           if (analysis) {
             changesDetectedCount++;
             
-            // Insert change event
-            await db.insertChange({
+            const changeEvent = {
               id: generateId("ch"),
               competitorId: cId,
               type: analysis.type,
@@ -148,7 +217,15 @@ export const triggerCrawl = createServerFn({ method: "POST" })
               page: new URL(current.url).pathname,
               beforeEvidence: analysis.beforeEvidence,
               afterEvidence: analysis.afterEvidence
-            });
+            };
+
+            // Insert change event
+            await db.insertChange(changeEvent);
+
+            // Send Slack alert if high priority
+            if (analysis.priority === "high") {
+              await sendSlackNotification(changeEvent, comp.name as string);
+            }
           }
         }
       }
@@ -161,6 +238,28 @@ export const triggerCrawl = createServerFn({ method: "POST" })
     }
 
     return { success: true, changesDetected: changesDetectedCount };
+  });
+
+// 12. Test Slack Webhook configuration
+export const testSlackWebhook = createServerFn({ method: "POST" })
+  .handler(async () => {
+    const webhookUrl = process.env.SLACK_WEBHOOK_URL;
+    if (!webhookUrl) {
+      throw new Error("Slack Webhook URL is not configured. Add SLACK_WEBHOOK_URL inside your .env file first.");
+    }
+
+    const testChange = {
+      title: "Pricing Page Restructuring (Test Run)",
+      type: "Pricing & Packaging",
+      priority: "high",
+      page: "/pricing",
+      summary: "Linear added an 'Enterprise Plus' tier for $29/seat/mo, featuring custom terms, SAML SSO, and dedicated support lines.",
+      interpretation: "This signals Linear moving aggressively upmarket, raising their average contract value and targeting enterprise accounts directly.",
+      suggestedAction: "Evaluate your packaging structures. Consider introducing SSO options on your mid-tier or reviewing seat-based thresholds."
+    };
+
+    await sendSlackNotification(testChange, "Linear (Test Alert)");
+    return { success: true };
   });
 
 // 4. Get alert signals

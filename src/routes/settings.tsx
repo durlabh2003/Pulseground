@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AppShell, PageHeader } from "@/components/AppShell";
 import { CompetitorAvatar } from "@/components/intel";
-import { getWatchlist, addCompetitor, toggleCompetitorMonitoring, deleteCompetitor } from "@/lib/server-actions";
+import { getWatchlist, addCompetitor, toggleCompetitorMonitoring, deleteCompetitor, testSlackWebhook } from "@/lib/server-actions";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Loader2, Pause, Play, Plus, Trash2, Send } from "lucide-react";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/settings")({
@@ -52,6 +52,19 @@ function Settings() {
     },
     onError: () => {
       toast.error("Failed to remove competitor.");
+    }
+  });
+
+  const testSlackMutation = useMutation({
+    mutationFn: () => testSlackWebhook(),
+    onMutate: () => {
+      toast.info("Sending test notification to Slack...");
+    },
+    onSuccess: () => {
+      toast.success("Test notification sent! Check your Slack channel.");
+    },
+    onError: (err: any) => {
+      toast.error(err.message || "Failed to send test notification. Check SLACK_WEBHOOK_URL in .env");
     }
   });
 
@@ -168,35 +181,53 @@ function Settings() {
           title="Notifications"
           description="Where and when we send meaningful signals."
         >
-          {[
-            { label: "Weekly email digest", value: "priya@acme.io · Mondays 08:00 IST", on: true },
-            { label: "High-priority alerts (email)", value: "Immediate · deduplicated hourly", on: true },
-            { label: "Slack — high-priority", value: "#competitive-intel · daily batch", on: true },
-            { label: "Slack — all changes", value: "Off", on: false },
-          ].map((n) => (
-            <div
-              key={n.label}
-              className="flex items-center gap-3 px-4 py-3 border-b border-border last:border-0"
-            >
-              <div className="flex-1">
-                <div className="text-sm font-medium">{n.label}</div>
-                <div className="text-xs text-muted-foreground text-mono">{n.value}</div>
-              </div>
-              <label className="inline-flex items-center cursor-pointer">
-                <div
-                  className={`relative h-5 w-9 rounded-full transition-colors ${
-                    n.on ? "bg-primary" : "bg-border"
-                  }`}
-                >
-                  <div
-                    className={`absolute top-0.5 h-4 w-4 rounded-full bg-background transition-transform ${
-                      n.on ? "translate-x-4" : "translate-x-0.5"
-                    }`}
-                  />
-                </div>
-              </label>
+          <div className="flex items-center gap-3 px-4 py-3 border-b border-border">
+            <div className="flex-1">
+              <div className="text-sm font-medium">Weekly email digest</div>
+              <div className="text-xs text-muted-foreground text-mono">priya@acme.io · Mondays 08:00 IST</div>
             </div>
-          ))}
+            <label className="inline-flex items-center cursor-pointer">
+              <div className="relative h-5 w-9 rounded-full bg-primary transition-colors">
+                <div className="absolute top-0.5 h-4 w-4 rounded-full bg-background transition-transform translate-x-4" />
+              </div>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-3 px-4 py-3 border-b border-border">
+            <div className="flex-1">
+              <div className="text-sm font-medium">High-priority alerts (email)</div>
+              <div className="text-xs text-muted-foreground text-mono">Immediate · deduplicated hourly</div>
+            </div>
+            <label className="inline-flex items-center cursor-pointer">
+              <div className="relative h-5 w-9 rounded-full bg-primary transition-colors">
+                <div className="absolute top-0.5 h-4 w-4 rounded-full bg-background transition-transform translate-x-4" />
+              </div>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-3 px-4 py-3">
+            <div className="flex-1">
+              <div className="text-sm font-medium">Slack Webhook Alerts</div>
+              <div className="text-xs text-muted-foreground mt-0.5">
+                Pushes rich Block Kit notifications to Slack for high-priority shifts.
+              </div>
+              <div className="text-[10px] text-mono text-muted-foreground mt-1 uppercase tracking-wider">
+                Configure <code className="text-primary bg-primary/10 px-1 py-0.5 rounded font-mono">SLACK_WEBHOOK_URL</code> in <code className="font-mono">.env</code>
+              </div>
+            </div>
+            <button
+              onClick={() => testSlackMutation.mutate()}
+              disabled={testSlackMutation.isPending}
+              className="h-8 px-3 rounded-md border border-border bg-background text-xs hover:bg-surface-elevated text-foreground inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {testSlackMutation.isPending ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Send className="h-3 w-3" />
+              )}
+              {testSlackMutation.isPending ? "Testing..." : "Test Webhook"}
+            </button>
+          </div>
         </Section>
 
         {/* Crawl controls */}
