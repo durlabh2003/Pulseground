@@ -32,62 +32,89 @@ export const getWatchlist = createServerFn({ method: "GET" })
 
 // 2. Add competitor by domain name
 export const addCompetitor = createServerFn({ method: "POST" })
-  .validator((domain: string) => domain)
-  .handler(async ({ data: domain }) => {
-    const db = await getDbClient();
-    const id = domain.replace(/\.[a-z]+$/, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const cleanDomain = domain.trim().toLowerCase();
-    
-    // Guess base URL details
-    const logoLetter = cleanDomain.charAt(0).toUpperCase();
-    const colors = ["#5E6AD2", "#000000", "#F82B60", "#FFC800", "#00C2FF", "#34D399"];
-    const randomColor = colors[Math.floor(Math.random() * colors.length)];
-    const name = cleanDomain.split(".")[0];
-    const formattedName = name.charAt(0).toUpperCase() + name.slice(1);
+  .handler(async ({ data }) => {
+    console.log(`\n>>> [Server Action] addCompetitor STARTED with data:`, JSON.stringify(data));
+    try {
+      let domain: string;
+      if (typeof data === "string") {
+        domain = data;
+      } else if (data && typeof data === "object" && "domain" in data) {
+        domain = (data as any).domain;
+      } else {
+        throw new Error("Invalid domain input data structure");
+      }
+      
+      const db = await getDbClient();
+      console.log(`>>> [Server Action] DbClient initialized`);
+      
+      const id = domain.replace(/\.[a-z]+$/, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const cleanDomain = domain.trim().toLowerCase();
+      console.log(`>>> [Server Action] Cleaned domain: "${cleanDomain}", Generated ID: "${id}"`);
+      
+      // Guess base URL details
+      const logoLetter = cleanDomain.charAt(0).toUpperCase();
+      const colors = ["#5E6AD2", "#000000", "#F82B60", "#FFC800", "#00C2FF", "#34D399"];
+      const randomColor = colors[Math.floor(Math.random() * colors.length)];
+      const name = cleanDomain.split(".")[0];
+      const formattedName = name.charAt(0).toUpperCase() + name.slice(1);
+      console.log(`>>> [Server Action] Format metadata: Name="${formattedName}", Color="${randomColor}"`);
 
-    // Dynamic imports for Node-specific modules to keep browser bundle completely clean
-    const { crawlPage } = await import("./crawler");
-    const { generateBaselineProfile } = await import("./ai-agent");
+      // Lazy load Node-specific modules
+      console.log(`>>> [Server Action] Lazy-loading crawler & AI modules...`);
+      const { crawlPage } = await import("./crawler");
+      const { generateBaselineProfile } = await import("./ai-agent");
+      console.log(`>>> [Server Action] Lazy-loading complete`);
 
-    // Crawl only the homepage for baseline (fast, avoids HTTP timeout)
-    const homepageUrl = cleanDomain.startsWith("http") ? cleanDomain : `https://${cleanDomain}`;
-    const homepageResult = await crawlPage(id, homepageUrl);
-    const crawledPages = [homepageResult];
-    
-    // Save homepage to crawled_pages
-    await db.upsertCrawledPage({
-      competitorId: id,
-      url: homepageResult.url,
-      textContent: homepageResult.textContent,
-      htmlSnapshot: "",
-      screenshotPath: homepageResult.screenshotPath,
-      lastScrapedAt: new Date().toISOString()
-    });
-    
-    // Generate AI Baseline Profile from homepage content
-    const baseline = await generateBaselineProfile(formattedName, crawledPages);
+      // Crawl only the homepage for baseline (fast, avoids HTTP timeout)
+      const homepageUrl = cleanDomain.startsWith("http") ? cleanDomain : `https://${cleanDomain}`;
+      console.log(`>>> [Server Action] Crawling homepage: "${homepageUrl}"...`);
+      const homepageResult = await crawlPage(id, homepageUrl);
+      console.log(`>>> [Server Action] Crawling complete. Text length: ${homepageResult.textContent.length}`);
+      
+      const crawledPages = [homepageResult];
+      
+      console.log(`>>> [Server Action] Saving homepage to crawled_pages table...`);
+      await db.upsertCrawledPage({
+        competitorId: id,
+        url: homepageResult.url,
+        textContent: homepageResult.textContent,
+        htmlSnapshot: "",
+        screenshotPath: homepageResult.screenshotPath,
+        lastScrapedAt: new Date().toISOString()
+      });
+      console.log(`>>> [Server Action] Homepage saved to database`);
+      
+      console.log(`>>> [Server Action] Generating baseline AI profile via Gemini...`);
+      const baseline = await generateBaselineProfile(formattedName, crawledPages);
+      console.log(`>>> [Server Action] AI profile generated:`, JSON.stringify(baseline));
 
-    const initialTrend = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1];
+      const initialTrend = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1];
 
-    await db.insertCompetitor({
-      id,
-      name: formattedName,
-      domain: cleanDomain,
-      logo: logoLetter,
-      color: randomColor,
-      category: "SaaS",
-      monitoring: true,
-      frequency: "daily",
-      lastCrawl: new Date().toISOString(),
-      pagesTracked: 1,
-      changesLast30d: 0,
-      positioning: baseline.positioning,
-      pricingModel: baseline.pricingModel,
-      keyFeatures: baseline.keyFeatures,
-      activityTrend: initialTrend
-    });
+      console.log(`>>> [Server Action] Inserting competitor record to database...`);
+      await db.insertCompetitor({
+        id,
+        name: formattedName,
+        domain: cleanDomain,
+        logo: logoLetter,
+        color: randomColor,
+        category: "SaaS",
+        monitoring: true,
+        frequency: "daily",
+        lastCrawl: new Date().toISOString(),
+        pagesTracked: 1,
+        changesLast30d: 0,
+        positioning: baseline.positioning,
+        pricingModel: baseline.pricingModel,
+        keyFeatures: baseline.keyFeatures,
+        activityTrend: initialTrend
+      });
+      console.log(`>>> [Server Action] Competitor record successfully written!`);
 
-    return { success: true, id };
+      return { success: true, id };
+    } catch (err: any) {
+      console.error(`>>> [Server Action] addCompetitor FAILED:`, err);
+      throw err;
+    }
   });
 
 // Helper to send Slack webhook alert blocks
@@ -228,6 +255,16 @@ export const triggerCrawl = createServerFn({ method: "POST" })
             }
           }
         }
+
+        // Save fresh page copy to DB after comparison is done
+        await db.upsertCrawledPage({
+          competitorId: cId,
+          url: current.url,
+          textContent: current.textContent,
+          htmlSnapshot: "",
+          screenshotPath: current.screenshotPath,
+          lastScrapedAt: new Date().toISOString()
+        });
       }
 
       // Update 30d count
@@ -300,45 +337,99 @@ export const getSelfAnalysis = createServerFn({ method: "GET" })
 
 // 7. Re-run self site audit
 export const runSelfAudit = createServerFn({ method: "POST" })
-  .validator((domain: string) => domain)
-  .handler(async ({ data: domain }) => {
-    const db = await getDbClient();
-    const cleanDomain = domain.trim().toLowerCase();
-    
-    // Lazy load Node-specific modules
-    const { crawlSite } = await import("./crawler");
-    const { evaluateSelfSite } = await import("./ai-agent");
+  .handler(async ({ data }) => {
+    console.log(`>>> [Server Action] runSelfAudit STARTED with data:`, JSON.stringify(data));
+    try {
+      let domain: string;
+      if (typeof data === "string") {
+        domain = data;
+      } else if (data && typeof data === "object" && "domain" in data) {
+        domain = (data as any).domain;
+      } else {
+        throw new Error("Invalid domain input data structure");
+      }
 
-    // Scrape homepage
-    const crawled = await crawlSite("own", cleanDomain);
-    
-    // Evaluate via Gemini
-    const recommendations = await evaluateSelfSite(cleanDomain, crawled);
+      const db = await getDbClient();
+      const cleanDomain = domain.trim().toLowerCase();
+      
+      // Lazy load Node-specific modules
+      const { crawlSite } = await import("./crawler");
+      const { evaluateSelfSite } = await import("./ai-agent");
 
-    // Store in DB
-    if (recommendations.length > 0) {
-      await db.insertSelfRecommendations(recommendations);
+      // Scrape homepage
+      const crawled = await crawlSite("own", cleanDomain);
+      
+      // Save fresh pages to DB
+      for (const page of crawled) {
+        await db.upsertCrawledPage({
+          competitorId: "own",
+          url: page.url,
+          textContent: page.textContent,
+          htmlSnapshot: "",
+          screenshotPath: page.screenshotPath,
+          lastScrapedAt: new Date().toISOString()
+        });
+      }
+      
+      // Evaluate via Gemini
+      const recommendations = await evaluateSelfSite(cleanDomain, crawled);
+
+      // Store in DB
+      if (recommendations.length > 0) {
+        await db.insertSelfRecommendations(recommendations);
+      }
+
+      return { success: true };
+    } catch (err) {
+      console.error(">>> [Server Action] runSelfAudit FAILED:", err);
+      throw err;
     }
-
-    return { success: true };
   });
 
 // 8. Mark self recommendation resolved
 export const resolveSelfRecommendation = createServerFn({ method: "POST" })
-  .validator((id: string) => id)
-  .handler(async ({ data: id }) => {
-    const db = await getDbClient();
-    await db.resolveSelfRecommendation(id);
-    return { success: true };
+  .handler(async ({ data }) => {
+    console.log(`>>> [Server Action] resolveSelfRecommendation STARTED with data:`, JSON.stringify(data));
+    try {
+      let id: string;
+      if (typeof data === "string") {
+        id = data;
+      } else if (data && typeof data === "object" && "id" in data) {
+        id = (data as any).id;
+      } else {
+        throw new Error("Invalid id input data structure");
+      }
+
+      const db = await getDbClient();
+      await db.resolveSelfRecommendation(id);
+      return { success: true };
+    } catch (err) {
+      console.error(">>> [Server Action] resolveSelfRecommendation FAILED:", err);
+      throw err;
+    }
   });
 
 // 9. Delete a competitor
 export const deleteCompetitor = createServerFn({ method: "POST" })
-  .validator((id: string) => id)
-  .handler(async ({ data: id }) => {
-    const db = await getDbClient();
-    await db.deleteCompetitor(id);
-    return { success: true };
+  .handler(async ({ data }) => {
+    console.log(`>>> [Server Action] deleteCompetitor STARTED with data:`, JSON.stringify(data));
+    try {
+      let id: string;
+      if (typeof data === "string") {
+        id = data;
+      } else if (data && typeof data === "object" && "id" in data) {
+        id = (data as any).id;
+      } else {
+        throw new Error("Invalid id input data structure");
+      }
+
+      const db = await getDbClient();
+      await db.deleteCompetitor(id);
+      return { success: true };
+    } catch (err) {
+      console.error(">>> [Server Action] deleteCompetitor FAILED:", err);
+      throw err;
+    }
   });
 
 // 10. Toggle competitor monitoring status

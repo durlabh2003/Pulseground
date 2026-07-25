@@ -19,7 +19,7 @@ function SelfAnalysis() {
   });
 
   const auditMutation = useMutation({
-    mutationFn: () => runSelfAudit("acme.io"),
+    mutationFn: () => runSelfAudit({ domain: "acme.io" }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["selfAnalysis"] });
       toast.success("Self-analysis completed! Fresh recommendations generated.");
@@ -30,7 +30,7 @@ function SelfAnalysis() {
   });
 
   const resolveMutation = useMutation({
-    mutationFn: (id: string) => resolveSelfRecommendation(id),
+    mutationFn: (id: string) => resolveSelfRecommendation({ id }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["selfAnalysis"] });
       toast.success("Recommendation marked as resolved.");

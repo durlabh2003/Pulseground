@@ -126,15 +126,6 @@ export async function crawlSite(competitorId: string, domain: string): Promise<C
     try {
       const result = await crawlPage(competitorId, url);
       results.push(result);
-      
-      await db.upsertCrawledPage({
-        competitorId,
-        url: result.url,
-        textContent: result.textContent,
-        htmlSnapshot: "",
-        screenshotPath: result.screenshotPath,
-        lastScrapedAt: new Date().toISOString()
-      });
     } catch (err) {
       console.error(`Error crawling page ${url}:`, err);
     }

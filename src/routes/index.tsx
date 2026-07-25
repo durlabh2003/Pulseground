@@ -15,6 +15,11 @@ export const Route = createFileRoute("/")({
 function Overview() {
   const queryClient = useQueryClient();
 
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const { data: watchlistData, isLoading: isWatchlistLoading } = useQuery({
     queryKey: ["watchlist"],
     queryFn: () => getWatchlist(),
@@ -51,11 +56,6 @@ function Overview() {
       </AppShell>
     );
   }
-
-  const [mounted, setMounted] = React.useState(false);
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const competitors = watchlistData?.competitors ?? [];
   const kpis = watchlistData?.kpis ?? {

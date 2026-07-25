@@ -5,6 +5,7 @@ import { getWatchlist, addCompetitor, toggleCompetitorMonitoring, deleteCompetit
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Pause, Play, Plus, Trash2, Send } from "lucide-react";
 import { toast } from "sonner";
+import { useState } from "react";
 
 export const Route = createFileRoute("/settings")({
   component: Settings,
@@ -12,6 +13,8 @@ export const Route = createFileRoute("/settings")({
 
 function Settings() {
   const queryClient = useQueryClient();
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [domainInput, setDomainInput] = useState("");
 
   const { data: watchlistData, isLoading } = useQuery({
     queryKey: ["watchlist"],
@@ -19,7 +22,7 @@ function Settings() {
   });
 
   const addMutation = useMutation({
-    mutationFn: (domain: string) => addCompetitor(domain),
+    mutationFn: (domain: string) => addCompetitor({ domain }),
     onMutate: () => {
       toast.info("Setting up competitor & running baseline pass...");
     },
@@ -44,7 +47,7 @@ function Settings() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => deleteCompetitor(id),
+    mutationFn: (id: string) => deleteCompetitor({ id }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["watchlist"] });
       queryClient.invalidateQueries({ queryKey: ["alerts"] });
@@ -68,10 +71,16 @@ function Settings() {
     }
   });
 
-  const handleAdd = () => {
-    const domain = prompt("Enter competitor domain (e.g. slite.com):");
-    if (domain) {
-      addMutation.mutate(domain);
+  const handleOpenAddModal = () => {
+    setDomainInput("");
+    setIsModalOpen(true);
+  };
+
+  const handleConfirmAdd = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (domainInput.trim()) {
+      addMutation.mutate(domainInput.trim());
+      setIsModalOpen(false);
     }
   };
 
@@ -124,7 +133,7 @@ function Settings() {
           description="Up to 3 competitor URLs on the MVP plan. Configure cadence per site."
           action={
             <button 
-              onClick={handleAdd}
+              onClick={handleOpenAddModal}
               disabled={addMutation.isPending}
               className="h-9 px-3 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
@@ -238,6 +247,55 @@ function Settings() {
           <Row title="Respect robots.txt" subtitle="Enforced · not overridable" muted />
         </Section>
       </div>
+
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in">
+          <div 
+            className="w-full max-w-md rounded-xl border border-border bg-surface-elevated p-6 shadow-2xl animate-scale-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-display font-semibold text-lg text-foreground mb-1">
+              Add Monitored Competitor
+            </h3>
+            <p className="text-xs text-muted-foreground mb-4">
+              Enter the domain name. We will auto-discover links, extract copy, and build the initial AI profile.
+            </p>
+            
+            <form onSubmit={handleConfirmAdd} className="space-y-4">
+              <div>
+                <label className="block text-[11px] text-mono uppercase tracking-widest text-muted-foreground mb-1.5">
+                  Competitor Domain
+                </label>
+                <input 
+                  type="text" 
+                  autoFocus
+                  placeholder="e.g. slite.com"
+                  value={domainInput}
+                  onChange={(e) => setDomainInput(e.target.value)}
+                  className="w-full h-10 px-3 rounded-md border border-border bg-background text-sm text-foreground focus:outline-none focus:border-primary/50"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button 
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="h-9 px-4 rounded-md border border-border hover:bg-surface text-sm font-medium text-muted-foreground cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button 
+                  type="submit"
+                  disabled={!domainInput.trim() || addMutation.isPending}
+                  className="h-9 px-4 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  Add Competitor
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

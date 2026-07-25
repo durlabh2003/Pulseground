@@ -214,10 +214,10 @@ JSON Schema:
 }
 
 Before Scraped Text:
-${beforeContent.slice(0, 3500)}
+${beforeContent.slice(0, 15000)}
 
 After Scraped Text:
-${afterContent.slice(0, 3500)}
+${afterContent.slice(0, 15000)}
 
 Respond ONLY with valid JSON or null. Do not include markdown code block syntax.`;
 

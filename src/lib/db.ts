@@ -1,6 +1,16 @@
 import { existsSync, mkdirSync } from "fs";
 import { join } from "path";
 
+// Normalizes URLs to prevent trailing slash mismatches in DB lookups
+export function normalizeUrl(url: string): string {
+  if (!url) return url;
+  let u = url.trim();
+  if (u.endsWith("/")) {
+    u = u.slice(0, -1);
+  }
+  return u;
+}
+
 // Define the unified DbClient Repository Interface
 export interface DbClient {
   getCompetitors(): Promise<any[]>;
@@ -223,9 +233,10 @@ class SQLiteDbClient implements DbClient {
   }
 
   async getCrawledPage(competitorId: string, url: string): Promise<any | null> {
+    const normalizedUrl = normalizeUrl(url);
     const res = await this.db.execute({
       sql: "SELECT * FROM crawled_pages WHERE competitorId = ? AND url = ?",
-      args: [competitorId, url]
+      args: [competitorId, normalizedUrl]
     });
     const r = res.rows[0];
     if (!r) return null;
@@ -240,12 +251,13 @@ class SQLiteDbClient implements DbClient {
   }
 
   async upsertCrawledPage(p: any): Promise<void> {
+    const normalizedUrl = normalizeUrl(p.url);
     await this.db.execute({
       sql: `INSERT OR REPLACE INTO crawled_pages 
         (competitorId, url, text_content, html_snapshot, screenshot_path, last_scraped_at)
         VALUES (?, ?, ?, ?, ?, ?)`,
       args: [
-        p.competitorId, p.url, p.textContent, p.htmlSnapshot || "", p.screenshotPath || "", p.lastScrapedAt
+        p.competitorId, normalizedUrl, p.textContent, p.htmlSnapshot || "", p.screenshotPath || "", p.lastScrapedAt
       ]
     });
   }
@@ -528,11 +540,12 @@ class SupabaseDbClient implements DbClient {
   }
 
   async getCrawledPage(competitorId: string, url: string): Promise<any | null> {
+    const normalizedUrl = normalizeUrl(url);
     const { data, error } = await this.supabase
       .from("crawled_pages")
       .select("*")
       .eq("competitor_id", competitorId)
-      .eq("url", url)
+      .eq("url", normalizedUrl)
       .limit(1);
       
     if (error) throw error;
@@ -550,11 +563,12 @@ class SupabaseDbClient implements DbClient {
   }
 
   async upsertCrawledPage(p: any): Promise<void> {
+    const normalizedUrl = normalizeUrl(p.url);
     const { error } = await this.supabase
       .from("crawled_pages")
       .upsert({
         competitor_id: p.competitorId,
-        url: p.url,
+        url: normalizedUrl,
         text_content: p.textContent,
         html_snapshot: p.htmlSnapshot || "",
         screenshot_path: p.screenshotPath || "",
