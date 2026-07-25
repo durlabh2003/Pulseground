@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getDbClient } from "./db";
+import { getDbClient, getSupabaseClient } from "./db";
+import { authMiddleware } from "./middleware";
 
 // Helper to generate a random ID
 function generateId(prefix: string): string {
@@ -8,14 +9,18 @@ function generateId(prefix: string): string {
 
 // 1. Get watchlist details for Dashboard & Competitors page
 export const getWatchlist = createServerFn({ method: "GET" })
-  .handler(async () => {
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const db = await getDbClient();
-    const competitors = await db.getCompetitors();
+    const competitors = await db.getCompetitors(userId);
 
     // Sum KPIs
     const pagesMonitored = competitors.reduce((acc, curr) => acc + curr.pagesTracked, 0);
-    const changesCount = await db.getChangesCount();
-    const highPriorityOpen = await db.getHighPriorityChangesCount();
+    const changesCount = await db.getChangesCount(userId);
+    const highPriorityOpen = await db.getHighPriorityChangesCount(userId);
 
     return {
       competitors,
@@ -32,7 +37,11 @@ export const getWatchlist = createServerFn({ method: "GET" })
 
 // 2. Add competitor by domain name
 export const addCompetitor = createServerFn({ method: "POST" })
-  .handler(async ({ data }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ data, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     console.log(`\n>>> [Server Action] addCompetitor STARTED with data:`, JSON.stringify(data));
     try {
       let domain: string;
@@ -74,7 +83,7 @@ export const addCompetitor = createServerFn({ method: "POST" })
       const crawledPages = [homepageResult];
       
       console.log(`>>> [Server Action] Saving homepage to crawled_pages table...`);
-      await db.upsertCrawledPage({
+      await db.upsertCrawledPage(userId, {
         competitorId: id,
         url: homepageResult.url,
         textContent: homepageResult.textContent,
@@ -91,7 +100,7 @@ export const addCompetitor = createServerFn({ method: "POST" })
       const initialTrend = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1];
 
       console.log(`>>> [Server Action] Inserting competitor record to database...`);
-      await db.insertCompetitor({
+      await db.insertCompetitor(userId, {
         id,
         name: formattedName,
         domain: cleanDomain,
@@ -120,27 +129,26 @@ export const addCompetitor = createServerFn({ method: "POST" })
 // Helper to send Slack webhook alert blocks
 async function sendSlackNotification(change: any, competitorName: string) {
   const webhookUrl = process.env.SLACK_WEBHOOK_URL;
-  if (!webhookUrl) {
-    console.log("Slack Webhook URL not configured. Skipping Slack alert.");
-    return;
-  }
+  if (!webhookUrl) return;
 
   const payload = {
-    blocks: [
+    "blocks": [
       {
         "type": "header",
         "text": {
           "type": "plain_text",
-          "text": `🚨 High-Priority Move: ${competitorName}`,
+          "text": `🚨 Intelligence Alert: ${competitorName}`,
           "emoji": true
         }
       },
       {
         "type": "section",
-        "text": {
-          "type": "mrkdwn",
-          "text": `*Category*: ${change.type || "Intel Shift"}\n*Priority*: *${change.priority.toUpperCase()}*\n*Page*: \`${change.page || "/"}\``
-        }
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": `*Category*: ${change.type || "Intel Shift"}\n*Priority*: *${change.priority.toUpperCase()}*\n*Page*: \`${change.page || "/"}\``
+          }
+        ]
       },
       {
         "type": "section",
@@ -189,10 +197,13 @@ async function sendSlackNotification(change: any, competitorName: string) {
 
 // 3. Trigger site crawl and run interpretation pass
 export const triggerCrawl = createServerFn({ method: "POST" })
-  .validator((competitorId?: string) => competitorId)
-  .handler(async ({ data: competitorId }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ data: competitorId, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const db = await getDbClient();
-    const competitors = await db.getCompetitors();
+    const competitors = await db.getCompetitors(userId);
     
     const competitorsToCrawl = competitorId 
       ? competitors.filter(c => c.id === competitorId)
@@ -214,7 +225,7 @@ export const triggerCrawl = createServerFn({ method: "POST" })
 
       // Compare text content with previously crawled pages
       for (const current of currentCrawlResults) {
-        const prevPage = await db.getCrawledPage(cId, current.url);
+        const prevPage = await db.getCrawledPage(userId, cId, current.url);
         const beforeText = prevPage?.textContent || "";
         
         // Check if content has changed meaningfully
@@ -247,7 +258,7 @@ export const triggerCrawl = createServerFn({ method: "POST" })
             };
 
             // Insert change event
-            await db.insertChange(changeEvent);
+            await db.insertChange(userId, changeEvent);
 
             // Send Slack alert if high priority
             if (analysis.priority === "high") {
@@ -257,7 +268,7 @@ export const triggerCrawl = createServerFn({ method: "POST" })
         }
 
         // Save fresh page copy to DB after comparison is done
-        await db.upsertCrawledPage({
+        await db.upsertCrawledPage(userId, {
           competitorId: cId,
           url: current.url,
           textContent: current.textContent,
@@ -268,10 +279,10 @@ export const triggerCrawl = createServerFn({ method: "POST" })
       }
 
       // Update 30d count
-      const allChanges = await db.getChanges();
+      const allChanges = await db.getChanges(userId);
       const competitorChangesCount = allChanges.filter(c => c.competitorId === cId).length;
 
-      await db.updateCompetitor(cId, { changesLast30d: competitorChangesCount });
+      await db.updateCompetitor(userId, cId, { changesLast30d: competitorChangesCount });
     }
 
     return { success: true, changesDetected: changesDetectedCount };
@@ -279,7 +290,11 @@ export const triggerCrawl = createServerFn({ method: "POST" })
 
 // 12. Test Slack Webhook configuration
 export const testSlackWebhook = createServerFn({ method: "POST" })
-  .handler(async () => {
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const webhookUrl = process.env.SLACK_WEBHOOK_URL;
     if (!webhookUrl) {
       throw new Error("Slack Webhook URL is not configured. Add SLACK_WEBHOOK_URL inside your .env file first.");
@@ -301,26 +316,36 @@ export const testSlackWebhook = createServerFn({ method: "POST" })
 
 // 4. Get alert signals
 export const getAlerts = createServerFn({ method: "GET" })
-  .validator((filter: string) => filter)
-  .handler(async ({ data: filter }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ data: filter, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const db = await getDbClient();
-    return await db.getChanges(filter);
+    return await db.getChanges(userId, filter as string);
   });
 
 // 5. Submit alert feedback
 export const submitAlertFeedback = createServerFn({ method: "POST" })
-  .validator((data: { id: string; useful: boolean }) => data)
-  .handler(async ({ data }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ data, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const db = await getDbClient();
-    await db.updateChangeFeedback(data.id, data.useful);
+    await db.updateChangeFeedback(userId, data.id, data.useful);
     return { success: true };
   });
 
 // 6. Get Self-Analysis results
 export const getSelfAnalysis = createServerFn({ method: "GET" })
-  .handler(async () => {
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const db = await getDbClient();
-    const recommendations = await db.getSelfRecommendations();
+    const recommendations = await db.getSelfRecommendations(userId);
 
     // Calculate score
     const totalCount = recommendations.length;
@@ -337,8 +362,12 @@ export const getSelfAnalysis = createServerFn({ method: "GET" })
 
 // 7. Re-run self site audit
 export const runSelfAudit = createServerFn({ method: "POST" })
-  .handler(async ({ data }) => {
-    console.log(`>>> [Server Action] runSelfAudit STARTED with data:`, JSON.stringify(data));
+  .middleware([authMiddleware])
+  .handler(async ({ data, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
+    console.log(`\n>>> [Server Action] runSelfAudit STARTED with data:`, JSON.stringify(data));
     try {
       let domain: string;
       if (typeof data === "string") {
@@ -361,7 +390,7 @@ export const runSelfAudit = createServerFn({ method: "POST" })
       
       // Save fresh pages to DB
       for (const page of crawled) {
-        await db.upsertCrawledPage({
+        await db.upsertCrawledPage(userId, {
           competitorId: "own",
           url: page.url,
           textContent: page.textContent,
@@ -376,7 +405,7 @@ export const runSelfAudit = createServerFn({ method: "POST" })
 
       // Store in DB
       if (recommendations.length > 0) {
-        await db.insertSelfRecommendations(recommendations);
+        await db.insertSelfRecommendations(userId, recommendations);
       }
 
       return { success: true };
@@ -388,7 +417,11 @@ export const runSelfAudit = createServerFn({ method: "POST" })
 
 // 8. Mark self recommendation resolved
 export const resolveSelfRecommendation = createServerFn({ method: "POST" })
-  .handler(async ({ data }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ data, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     console.log(`>>> [Server Action] resolveSelfRecommendation STARTED with data:`, JSON.stringify(data));
     try {
       let id: string;
@@ -401,7 +434,7 @@ export const resolveSelfRecommendation = createServerFn({ method: "POST" })
       }
 
       const db = await getDbClient();
-      await db.resolveSelfRecommendation(id);
+      await db.resolveSelfRecommendation(userId, id);
       return { success: true };
     } catch (err) {
       console.error(">>> [Server Action] resolveSelfRecommendation FAILED:", err);
@@ -411,7 +444,11 @@ export const resolveSelfRecommendation = createServerFn({ method: "POST" })
 
 // 9. Delete a competitor
 export const deleteCompetitor = createServerFn({ method: "POST" })
-  .handler(async ({ data }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ data, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     console.log(`>>> [Server Action] deleteCompetitor STARTED with data:`, JSON.stringify(data));
     try {
       let id: string;
@@ -424,7 +461,7 @@ export const deleteCompetitor = createServerFn({ method: "POST" })
       }
 
       const db = await getDbClient();
-      await db.deleteCompetitor(id);
+      await db.deleteCompetitor(userId, id);
       return { success: true };
     } catch (err) {
       console.error(">>> [Server Action] deleteCompetitor FAILED:", err);
@@ -434,16 +471,64 @@ export const deleteCompetitor = createServerFn({ method: "POST" })
 
 // 10. Toggle competitor monitoring status
 export const toggleCompetitorMonitoring = createServerFn({ method: "POST" })
-  .validator((data: { id: string; active: boolean }) => data)
-  .handler(async ({ data }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ data, context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const db = await getDbClient();
-    await db.updateCompetitor(data.id, { monitoring: data.active });
+    await db.updateCompetitor(userId, data.id, { monitoring: data.active });
     return { success: true };
   });
 
 // 11. Get Weekly Digest
 export const getWeeklyDigest = createServerFn({ method: "GET" })
-  .handler(async () => {
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const userId = context.userId;
+    if (!userId) throw new Error("Unauthorized");
+
     const db = await getDbClient();
-    return await db.getWeeklyDigest();
+    return await db.getWeeklyDigest(userId);
+  });
+
+// 13. Public Auth action: User Login
+export const loginUser = createServerFn({ method: "POST" })
+  .handler(async ({ data }) => {
+    const { email, password } = data;
+    const client = await getSupabaseClient();
+    if (!client) {
+      // Mock dev login if Supabase not configured
+      return { session: { access_token: "mock_token", expires_in: 3600 } };
+    }
+    
+    const { data: authData, error } = await client.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    
+    return { session: authData.session };
+  });
+
+// 14. Public Auth action: User Signup
+export const signupUser = createServerFn({ method: "POST" })
+  .handler(async ({ data }) => {
+    const { email, password, fullName, companyName } = data;
+    const client = await getSupabaseClient();
+    if (!client) {
+      // Mock dev signup
+      return { session: { access_token: "mock_token", expires_in: 3600 } };
+    }
+    
+    const { data: authData, error } = await client.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          full_name: fullName,
+          company_name: companyName
+        }
+      }
+    });
+    if (error) throw error;
+    
+    return { session: authData.session };
   });

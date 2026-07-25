@@ -4,6 +4,7 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useNavigate,
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
@@ -133,6 +134,26 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const checkAuth = () => {
+      const cookieHeader = document.cookie || "";
+      const hasToken = cookieHeader.includes("sb-access-token=");
+      const path = window.location.pathname;
+
+      if (!hasToken && path !== "/login" && path !== "/signup") {
+        navigate({ to: "/login" });
+      } else if (hasToken && (path === "/login" || path === "/signup")) {
+        navigate({ to: "/" });
+      }
+    };
+
+    checkAuth();
+    
+    const interval = setInterval(checkAuth, 1000);
+    return () => clearInterval(interval);
+  }, [navigate]);
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -9,15 +9,22 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as SignupRouteImport } from './routes/signup'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SelfAnalysisRouteImport } from './routes/self-analysis'
 import { Route as ReportsRouteImport } from './routes/reports'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as CompetitorsRouteImport } from './routes/competitors'
 import { Route as AlertsRouteImport } from './routes/alerts'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as CompetitorsIndexRouteImport } from './routes/competitors.index'
 import { Route as CompetitorsIdRouteImport } from './routes/competitors.$id'
 
+const SignupRoute = SignupRouteImport.update({
+  id: '/signup',
+  path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -31,6 +38,11 @@ const SelfAnalysisRoute = SelfAnalysisRouteImport.update({
 const ReportsRoute = ReportsRouteImport.update({
   id: '/reports',
   path: '/reports',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CompetitorsRoute = CompetitorsRouteImport.update({
@@ -63,18 +75,22 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/alerts': typeof AlertsRoute
   '/competitors': typeof CompetitorsRouteWithChildren
+  '/login': typeof LoginRoute
   '/reports': typeof ReportsRoute
   '/self-analysis': typeof SelfAnalysisRoute
   '/settings': typeof SettingsRoute
+  '/signup': typeof SignupRoute
   '/competitors/$id': typeof CompetitorsIdRoute
   '/competitors/': typeof CompetitorsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/alerts': typeof AlertsRoute
+  '/login': typeof LoginRoute
   '/reports': typeof ReportsRoute
   '/self-analysis': typeof SelfAnalysisRoute
   '/settings': typeof SettingsRoute
+  '/signup': typeof SignupRoute
   '/competitors/$id': typeof CompetitorsIdRoute
   '/competitors': typeof CompetitorsIndexRoute
 }
@@ -83,9 +99,11 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/alerts': typeof AlertsRoute
   '/competitors': typeof CompetitorsRouteWithChildren
+  '/login': typeof LoginRoute
   '/reports': typeof ReportsRoute
   '/self-analysis': typeof SelfAnalysisRoute
   '/settings': typeof SettingsRoute
+  '/signup': typeof SignupRoute
   '/competitors/$id': typeof CompetitorsIdRoute
   '/competitors/': typeof CompetitorsIndexRoute
 }
@@ -95,18 +113,22 @@ export interface FileRouteTypes {
     | '/'
     | '/alerts'
     | '/competitors'
+    | '/login'
     | '/reports'
     | '/self-analysis'
     | '/settings'
+    | '/signup'
     | '/competitors/$id'
     | '/competitors/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/alerts'
+    | '/login'
     | '/reports'
     | '/self-analysis'
     | '/settings'
+    | '/signup'
     | '/competitors/$id'
     | '/competitors'
   id:
@@ -114,9 +136,11 @@ export interface FileRouteTypes {
     | '/'
     | '/alerts'
     | '/competitors'
+    | '/login'
     | '/reports'
     | '/self-analysis'
     | '/settings'
+    | '/signup'
     | '/competitors/$id'
     | '/competitors/'
   fileRoutesById: FileRoutesById
@@ -125,13 +149,22 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AlertsRoute: typeof AlertsRoute
   CompetitorsRoute: typeof CompetitorsRouteWithChildren
+  LoginRoute: typeof LoginRoute
   ReportsRoute: typeof ReportsRoute
   SelfAnalysisRoute: typeof SelfAnalysisRoute
   SettingsRoute: typeof SettingsRoute
+  SignupRoute: typeof SignupRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/signup': {
+      id: '/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof SignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -151,6 +184,13 @@ declare module '@tanstack/react-router' {
       path: '/reports'
       fullPath: '/reports'
       preLoaderRoute: typeof ReportsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/competitors': {
@@ -209,9 +249,11 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AlertsRoute: AlertsRoute,
   CompetitorsRoute: CompetitorsRouteWithChildren,
+  LoginRoute: LoginRoute,
   ReportsRoute: ReportsRoute,
   SelfAnalysisRoute: SelfAnalysisRoute,
   SettingsRoute: SettingsRoute,
+  SignupRoute: SignupRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

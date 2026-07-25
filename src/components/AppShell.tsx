@@ -6,6 +6,7 @@ import {
   FileText,
   Gauge,
   LayoutDashboard,
+  LogOut,
   Search,
   Settings,
   Sparkles,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "./ThemeToggle";
+import { toast } from "sonner";
 
 const nav = [
   { to: "/", label: "Overview", icon: LayoutDashboard, exact: true },
@@ -86,14 +88,27 @@ export function AppShell({ children }: { children: ReactNode }) {
                 Next tier-1 sweep in <span className="text-mono text-foreground">02h 14m</span>
               </div>
             </div>
-            <div className="mt-3 flex items-center gap-2 px-1">
-              <div className="h-7 w-7 rounded-full bg-gradient-to-br from-primary to-chart-4 text-primary-foreground flex items-center justify-center text-[11px] font-semibold">
-                PS
+            <div className="mt-3 flex items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <div className="h-7 w-7 rounded-full bg-gradient-to-br from-primary to-chart-4 text-primary-foreground flex items-center justify-center text-[11px] font-semibold">
+                  U
+                </div>
+                <div className="text-xs">
+                  <div className="font-medium">Active Member</div>
+                  <div className="text-muted-foreground text-[11px]">Workspace</div>
+                </div>
               </div>
-              <div className="text-xs">
-                <div className="font-medium">Priya Shah</div>
-                <div className="text-muted-foreground text-[11px]">Acme SaaS</div>
-              </div>
+              <button
+                onClick={() => {
+                  document.cookie = "sb-access-token=; path=/; max-age=0; SameSite=Lax; Secure";
+                  toast.success("Logged out successfully");
+                  window.location.href = "/login";
+                }}
+                className="h-7 w-7 rounded-md border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-elevated transition-colors cursor-pointer"
+                title="Log out"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
         </aside>

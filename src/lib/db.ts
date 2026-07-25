@@ -11,28 +11,41 @@ export function normalizeUrl(url: string): string {
   return u;
 }
 
-// Define the unified DbClient Repository Interface
+// Define the unified DbClient Repository Interface with multi-tenant signatures
 export interface DbClient {
-  getCompetitors(): Promise<any[]>;
-  insertCompetitor(data: any): Promise<void>;
-  updateCompetitor(id: string, updates: any): Promise<void>;
-  deleteCompetitor(id: string): Promise<void>;
+  getCompetitors(userId: string): Promise<any[]>;
+  insertCompetitor(userId: string, data: any): Promise<void>;
+  updateCompetitor(userId: string, id: string, updates: any): Promise<void>;
+  deleteCompetitor(userId: string, id: string): Promise<void>;
   
-  getChanges(priorityFilter?: string): Promise<any[]>;
-  getChangesCount(): Promise<number>;
-  getHighPriorityChangesCount(): Promise<number>;
-  insertChange(data: any): Promise<void>;
-  updateChangeFeedback(id: string, useful: boolean): Promise<void>;
+  getChanges(userId: string, priorityFilter?: string): Promise<any[]>;
+  getChangesCount(userId: string): Promise<number>;
+  getHighPriorityChangesCount(userId: string): Promise<number>;
+  insertChange(userId: string, data: any): Promise<void>;
+  updateChangeFeedback(userId: string, id: string, useful: boolean): Promise<void>;
   
-  getSelfRecommendations(): Promise<any[]>;
-  insertSelfRecommendations(recs: any[]): Promise<void>;
-  resolveSelfRecommendation(id: string): Promise<void>;
+  getSelfRecommendations(userId: string): Promise<any[]>;
+  insertSelfRecommendations(userId: string, recs: any[]): Promise<void>;
+  resolveSelfRecommendation(userId: string, id: string): Promise<void>;
   
-  getWeeklyDigest(): Promise<any | null>;
-  insertWeeklyDigest(data: any): Promise<void>;
+  getWeeklyDigest(userId: string): Promise<any | null>;
+  insertWeeklyDigest(userId: string, data: any): Promise<void>;
   
-  getCrawledPage(competitorId: string, url: string): Promise<any | null>;
-  upsertCrawledPage(data: any): Promise<void>;
+  getCrawledPage(userId: string, competitorId: string, url: string): Promise<any | null>;
+  upsertCrawledPage(userId: string, data: any): Promise<void>;
+}
+
+// Helper to get raw Supabase client for authentication checks
+export async function getSupabaseClient() {
+  const dotenv = await import("dotenv");
+  dotenv.config();
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY;
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return null;
+  }
+  const { createClient } = await import("@supabase/supabase-js");
+  return createClient(supabaseUrl, supabaseAnonKey);
 }
 
 // ----------------------------------------------------
@@ -45,7 +58,7 @@ class SQLiteDbClient implements DbClient {
     this.db = dbInstance;
   }
 
-  async getCompetitors(): Promise<any[]> {
+  async getCompetitors(userId: string): Promise<any[]> {
     const res = await this.db.execute("SELECT * FROM competitors");
     return res.rows.map((r: any) => ({
       id: r.id,
@@ -66,20 +79,20 @@ class SQLiteDbClient implements DbClient {
     }));
   }
 
-  async insertCompetitor(c: any): Promise<void> {
+  async insertCompetitor(userId: string, c: any): Promise<void> {
     await this.db.execute({
       sql: `INSERT OR REPLACE INTO competitors 
-        (id, name, domain, logo, color, category, monitoring, frequency, lastCrawl, pagesTracked, changesLast30d, positioning, pricingModel, keyFeatures, activityTrend)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, name, domain, logo, color, category, monitoring, frequency, lastCrawl, pagesTracked, changesLast30d, positioning, pricingModel, keyFeatures, activityTrend, userId)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         c.id, c.name, c.domain, c.logo, c.color, c.category,
         c.monitoring ? 1 : 0, c.frequency, c.lastCrawl, c.pagesTracked, c.changesLast30d,
-        c.positioning, c.pricingModel, JSON.stringify(c.keyFeatures), JSON.stringify(c.activityTrend)
+        c.positioning, c.pricingModel, JSON.stringify(c.keyFeatures), JSON.stringify(c.activityTrend), userId
       ]
     });
   }
 
-  async updateCompetitor(id: string, updates: any): Promise<void> {
+  async updateCompetitor(userId: string, id: string, updates: any): Promise<void> {
     const sets: string[] = [];
     const args: any[] = [];
     
@@ -101,13 +114,13 @@ class SQLiteDbClient implements DbClient {
     });
   }
 
-  async deleteCompetitor(id: string): Promise<void> {
+  async deleteCompetitor(userId: string, id: string): Promise<void> {
     await this.db.execute({ sql: "DELETE FROM competitors WHERE id = ?", args: [id] });
     await this.db.execute({ sql: "DELETE FROM changes WHERE competitorId = ?", args: [id] });
     await this.db.execute({ sql: "DELETE FROM crawled_pages WHERE competitorId = ?", args: [id] });
   }
 
-  async getChanges(priorityFilter?: string): Promise<any[]> {
+  async getChanges(userId: string, priorityFilter?: string): Promise<any[]> {
     let sql = "SELECT * FROM changes";
     const args: any[] = [];
     if (priorityFilter && priorityFilter !== "all") {
@@ -136,36 +149,36 @@ class SQLiteDbClient implements DbClient {
     }));
   }
 
-  async getChangesCount(): Promise<number> {
+  async getChangesCount(userId: string): Promise<number> {
     const res = await this.db.execute("SELECT count(*) as count FROM changes");
     return Number(res.rows[0]?.count ?? 0);
   }
 
-  async getHighPriorityChangesCount(): Promise<number> {
+  async getHighPriorityChangesCount(userId: string): Promise<number> {
     const res = await this.db.execute("SELECT count(*) as count FROM changes WHERE priority = 'high' AND useful IS NOT 0");
     return Number(res.rows[0]?.count ?? 0);
   }
 
-  async insertChange(ch: any): Promise<void> {
+  async insertChange(userId: string, ch: any): Promise<void> {
     await this.db.execute({
       sql: `INSERT INTO changes 
-        (id, competitorId, type, priority, confidence, title, summary, interpretation, suggestedAction, detectedAt, page, beforeEvidence, afterEvidence, useful)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        (id, competitorId, type, priority, confidence, title, summary, interpretation, suggestedAction, detectedAt, page, beforeEvidence, afterEvidence, useful, userId)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
       args: [
         ch.id, ch.competitorId, ch.type, ch.priority, ch.confidence, ch.title, ch.summary,
-        ch.interpretation, ch.suggestedAction, ch.detectedAt, ch.page, ch.beforeEvidence, ch.afterEvidence
+        ch.interpretation, ch.suggestedAction, ch.detectedAt, ch.page, ch.beforeEvidence, ch.afterEvidence, userId
       ]
     });
   }
 
-  async updateChangeFeedback(id: string, useful: boolean): Promise<void> {
+  async updateChangeFeedback(userId: string, id: string, useful: boolean): Promise<void> {
     await this.db.execute({
       sql: "UPDATE changes SET useful = ? WHERE id = ?",
       args: [useful ? 1 : 0, id]
     });
   }
 
-  async getSelfRecommendations(): Promise<any[]> {
+  async getSelfRecommendations(userId: string): Promise<any[]> {
     const res = await this.db.execute("SELECT * FROM self_recommendations");
     return res.rows.map((r: any) => ({
       id: r.id,
@@ -180,26 +193,26 @@ class SQLiteDbClient implements DbClient {
     }));
   }
 
-  async insertSelfRecommendations(recs: any[]): Promise<void> {
+  async insertSelfRecommendations(userId: string, recs: any[]): Promise<void> {
     await this.db.execute("DELETE FROM self_recommendations");
     for (const r of recs) {
       await this.db.execute({
         sql: `INSERT INTO self_recommendations 
-          (id, priority, category, title, description, impact, effort, page, resolved)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-        args: [r.id, r.priority, r.category, r.title, r.description, r.impact, r.effort, r.page]
+          (id, priority, category, title, description, impact, effort, page, resolved, userId)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        args: [r.id, r.priority, r.category, r.title, r.description, r.impact, r.effort, r.page, userId]
       });
     }
   }
 
-  async resolveSelfRecommendation(id: string): Promise<void> {
+  async resolveSelfRecommendation(userId: string, id: string): Promise<void> {
     await this.db.execute({
       sql: "UPDATE self_recommendations SET resolved = 1 WHERE id = ?",
       args: [id]
     });
   }
 
-  async getWeeklyDigest(): Promise<any | null> {
+  async getWeeklyDigest(userId: string): Promise<any | null> {
     const res = await this.db.execute("SELECT * FROM weekly_digests LIMIT 1");
     const digest = res.rows[0];
     if (!digest) return null;
@@ -218,21 +231,21 @@ class SQLiteDbClient implements DbClient {
     };
   }
 
-  async insertWeeklyDigest(digest: any): Promise<void> {
+  async insertWeeklyDigest(userId: string, digest: any): Promise<void> {
     await this.db.execute("DELETE FROM weekly_digests");
     await this.db.execute({
       sql: `INSERT INTO weekly_digests 
-        (weekOf, headline, summary, highlights, crawlsCompleted, changesDetected, highPriority, mediumPriority, lowPriority)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (weekOf, headline, summary, highlights, crawlsCompleted, changesDetected, highPriority, mediumPriority, lowPriority, userId)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         digest.weekOf, digest.headline, digest.summary, JSON.stringify(digest.highlights),
         digest.metrics.crawlsCompleted, digest.metrics.changesDetected,
-        digest.metrics.highPriority, digest.metrics.mediumPriority, digest.metrics.lowPriority
+        digest.metrics.highPriority, digest.metrics.mediumPriority, digest.metrics.lowPriority, userId
       ]
     });
   }
 
-  async getCrawledPage(competitorId: string, url: string): Promise<any | null> {
+  async getCrawledPage(userId: string, competitorId: string, url: string): Promise<any | null> {
     const normalizedUrl = normalizeUrl(url);
     const res = await this.db.execute({
       sql: "SELECT * FROM crawled_pages WHERE competitorId = ? AND url = ?",
@@ -250,14 +263,14 @@ class SQLiteDbClient implements DbClient {
     };
   }
 
-  async upsertCrawledPage(p: any): Promise<void> {
+  async upsertCrawledPage(userId: string, p: any): Promise<void> {
     const normalizedUrl = normalizeUrl(p.url);
     await this.db.execute({
       sql: `INSERT OR REPLACE INTO crawled_pages 
-        (competitorId, url, text_content, html_snapshot, screenshot_path, last_scraped_at)
-        VALUES (?, ?, ?, ?, ?, ?)`,
+        (competitorId, url, text_content, html_snapshot, screenshot_path, last_scraped_at, userId)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       args: [
-        p.competitorId, normalizedUrl, p.textContent, p.htmlSnapshot || "", p.screenshotPath || "", p.lastScrapedAt
+        p.competitorId, normalizedUrl, p.textContent, p.htmlSnapshot || "", p.screenshotPath || "", p.lastScrapedAt, userId
       ]
     });
   }
@@ -273,10 +286,11 @@ class SupabaseDbClient implements DbClient {
     this.supabase = supabaseClient;
   }
 
-  async getCompetitors(): Promise<any[]> {
+  async getCompetitors(userId: string): Promise<any[]> {
     const { data, error } = await this.supabase
       .from("competitors")
-      .select("*");
+      .select("*")
+      .eq("user_id", userId);
     
     if (error) throw error;
     
@@ -299,11 +313,12 @@ class SupabaseDbClient implements DbClient {
     }));
   }
 
-  async insertCompetitor(c: any): Promise<void> {
+  async insertCompetitor(userId: string, c: any): Promise<void> {
     const { error } = await this.supabase
       .from("competitors")
       .upsert({
         id: c.id,
+        user_id: userId,
         name: c.name,
         domain: c.domain,
         logo: c.logo,
@@ -318,13 +333,12 @@ class SupabaseDbClient implements DbClient {
         pricing_model: c.pricingModel,
         key_features: c.keyFeatures || [],
         activity_trend: c.activityTrend || []
-      }, { onConflict: "id" });
+      }, { onConflict: "user_id,id" });
       
     if (error) throw error;
   }
 
-  async updateCompetitor(id: string, updates: any): Promise<void> {
-    // Map camelCase fields to snake_case for Supabase
+  async updateCompetitor(userId: string, id: string, updates: any): Promise<void> {
     const mappedUpdates: any = {};
     for (const [key, value] of Object.entries(updates)) {
       if (key === "lastCrawl") mappedUpdates.last_crawl = value;
@@ -338,21 +352,29 @@ class SupabaseDbClient implements DbClient {
     const { error } = await this.supabase
       .from("competitors")
       .update(mappedUpdates)
+      .eq("user_id", userId)
       .eq("id", id);
       
     if (error) throw error;
   }
 
-  async deleteCompetitor(id: string): Promise<void> {
-    const { error: error1 } = await this.supabase.from("competitors").delete().eq("id", id);
+  async deleteCompetitor(userId: string, id: string): Promise<void> {
+    const { error: error1 } = await this.supabase
+      .from("competitors")
+      .delete()
+      .eq("user_id", userId)
+      .eq("id", id);
     if (error1) throw error1;
     
-    await this.supabase.from("changes").delete().eq("competitor_id", id);
-    await this.supabase.from("crawled_pages").delete().eq("competitor_id", id);
+    await this.supabase.from("changes").delete().eq("user_id", userId).eq("competitor_id", id);
+    await this.supabase.from("crawled_pages").delete().eq("user_id", userId).eq("competitor_id", id);
   }
 
-  async getChanges(priorityFilter?: string): Promise<any[]> {
-    let query = this.supabase.from("changes").select("*");
+  async getChanges(userId: string, priorityFilter?: string): Promise<any[]> {
+    let query = this.supabase
+      .from("changes")
+      .select("*")
+      .eq("user_id", userId);
     
     if (priorityFilter && priorityFilter !== "all") {
       query = query.eq("priority", priorityFilter);
@@ -381,31 +403,34 @@ class SupabaseDbClient implements DbClient {
     }));
   }
 
-  async getChangesCount(): Promise<number> {
-    const { count, error } = await this.supabase
-      .from("changes")
-      .select("*", { count: "exact", head: true });
-      
-    if (error) throw error;
-    return count || 0;
-  }
-
-  async getHighPriorityChangesCount(): Promise<number> {
+  async getChangesCount(userId: string): Promise<number> {
     const { count, error } = await this.supabase
       .from("changes")
       .select("*", { count: "exact", head: true })
-      .eq("priority", "high")
-      .not("useful", "is", false); // Not rejected
+      .eq("user_id", userId);
       
     if (error) throw error;
     return count || 0;
   }
 
-  async insertChange(ch: any): Promise<void> {
+  async getHighPriorityChangesCount(userId: string): Promise<number> {
+    const { count, error } = await this.supabase
+      .from("changes")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .eq("priority", "high")
+      .neq("useful", false);
+      
+    if (error) throw error;
+    return count || 0;
+  }
+
+  async insertChange(userId: string, ch: any): Promise<void> {
     const { error } = await this.supabase
       .from("changes")
       .insert({
         id: ch.id,
+        user_id: userId,
         competitor_id: ch.competitorId,
         type: ch.type,
         priority: ch.priority,
@@ -424,19 +449,21 @@ class SupabaseDbClient implements DbClient {
     if (error) throw error;
   }
 
-  async updateChangeFeedback(id: string, useful: boolean): Promise<void> {
+  async updateChangeFeedback(userId: string, id: string, useful: boolean): Promise<void> {
     const { error } = await this.supabase
       .from("changes")
       .update({ useful })
+      .eq("user_id", userId)
       .eq("id", id);
       
     if (error) throw error;
   }
 
-  async getSelfRecommendations(): Promise<any[]> {
+  async getSelfRecommendations(userId: string): Promise<any[]> {
     const { data, error } = await this.supabase
       .from("self_recommendations")
-      .select("*");
+      .select("*")
+      .eq("user_id", userId);
       
     if (error) throw error;
     
@@ -453,79 +480,85 @@ class SupabaseDbClient implements DbClient {
     }));
   }
 
-  async insertSelfRecommendations(recs: any[]): Promise<void> {
-    const { error: delError } = await this.supabase
+  async insertSelfRecommendations(userId: string, recs: any[]): Promise<void> {
+    const { error: deleteError } = await this.supabase
       .from("self_recommendations")
       .delete()
-      .not("id", "is", null); // Delete all rows
+      .eq("user_id", userId);
       
-    if (delError) throw delError;
-
+    if (deleteError) throw deleteError;
+    
     if (recs.length === 0) return;
-
+    
+    const rows = recs.map(r => ({
+      id: r.id,
+      user_id: userId,
+      priority: r.priority,
+      category: r.category,
+      title: r.title,
+      description: r.description,
+      impact: r.impact,
+      effort: r.effort,
+      page: r.page,
+      resolved: false
+    }));
+    
     const { error } = await this.supabase
       .from("self_recommendations")
-      .insert(recs.map(r => ({
-        id: r.id,
-        priority: r.priority,
-        category: r.category,
-        title: r.title,
-        description: r.description,
-        impact: r.impact,
-        effort: r.effort,
-        page: r.page,
-        resolved: false
-      })));
+      .insert(rows);
       
     if (error) throw error;
   }
 
-  async resolveSelfRecommendation(id: string): Promise<void> {
+  async resolveSelfRecommendation(userId: string, id: string): Promise<void> {
     const { error } = await this.supabase
       .from("self_recommendations")
       .update({ resolved: true })
+      .eq("user_id", userId)
       .eq("id", id);
       
     if (error) throw error;
   }
 
-  async getWeeklyDigest(): Promise<any | null> {
+  async getWeeklyDigest(userId: string): Promise<any | null> {
     const { data, error } = await this.supabase
       .from("weekly_digests")
       .select("*")
+      .eq("user_id", userId)
       .limit(1);
       
     if (error) throw error;
-    const digest = data?.[0];
-    if (!digest) return null;
+    const r = data?.[0];
+    if (!r) return null;
     
     return {
-      weekOf: digest.week_of,
-      headline: digest.headline,
-      summary: digest.summary,
-      highlights: typeof digest.highlights === "string" ? JSON.parse(digest.highlights) : (digest.highlights || []),
+      weekOf: r.week_of,
+      headline: r.headline,
+      summary: r.summary,
+      highlights: typeof r.highlights === "string" ? JSON.parse(r.highlights) : (r.highlights || []),
       metrics: {
-        crawlsCompleted: Number(digest.crawls_completed ?? 0),
-        changesDetected: Number(digest.changes_detected ?? 0),
-        highPriority: Number(digest.high_priority ?? 0),
-        mediumPriority: Number(digest.medium_priority ?? 0),
-        lowPriority: Number(digest.low_priority ?? 0),
+        crawlsCompleted: Number(r.crawls_completed ?? 0),
+        changesDetected: Number(r.changes_detected ?? 0),
+        highPriority: Number(r.high_priority ?? 0),
+        mediumPriority: Number(r.medium_priority ?? 0),
+        lowPriority: Number(r.low_priority ?? 0),
       }
     };
   }
 
-  async insertWeeklyDigest(digest: any): Promise<void> {
-    const { error: delError } = await this.supabase
+  async insertWeeklyDigest(userId: string, digest: any): Promise<void> {
+    const { error: deleteError } = await this.supabase
       .from("weekly_digests")
       .delete()
-      .not("week_of", "is", null);
+      .eq("user_id", userId);
       
-    if (delError) throw delError;
-
+    if (deleteError) throw deleteError;
+    
     const { error } = await this.supabase
       .from("weekly_digests")
       .insert({
         week_of: digest.weekOf,
+        user_id: userId,
         headline: digest.headline,
         summary: digest.summary,
         highlights: digest.highlights || [],
@@ -539,11 +572,12 @@ class SupabaseDbClient implements DbClient {
     if (error) throw error;
   }
 
-  async getCrawledPage(competitorId: string, url: string): Promise<any | null> {
+  async getCrawledPage(userId: string, competitorId: string, url: string): Promise<any | null> {
     const normalizedUrl = normalizeUrl(url);
     const { data, error } = await this.supabase
       .from("crawled_pages")
       .select("*")
+      .eq("user_id", userId)
       .eq("competitor_id", competitorId)
       .eq("url", normalizedUrl)
       .limit(1);
@@ -562,18 +596,19 @@ class SupabaseDbClient implements DbClient {
     };
   }
 
-  async upsertCrawledPage(p: any): Promise<void> {
+  async upsertCrawledPage(userId: string, p: any): Promise<void> {
     const normalizedUrl = normalizeUrl(p.url);
     const { error } = await this.supabase
       .from("crawled_pages")
       .upsert({
         competitor_id: p.competitorId,
         url: normalizedUrl,
+        user_id: userId,
         text_content: p.textContent,
         html_snapshot: p.htmlSnapshot || "",
         screenshot_path: p.screenshotPath || "",
         last_scraped_at: p.lastScrapedAt
-      }, { onConflict: "competitor_id,url" });
+      }, { onConflict: "user_id,competitor_id,url" });
       
     if (error) throw error;
   }
@@ -583,20 +618,28 @@ class SupabaseDbClient implements DbClient {
 // 3. Dynamic Factory Initialization
 // ----------------------------------------------------
 let dbClientInstance: DbClient | null = null;
-let rawLibSqlDb: any = null;
+let sqliteDbInstance: any = null;
 
-// Returns SQLite raw connection if needed for migrations/seeding
-export async function getDb() {
-  if (!rawLibSqlDb) {
-    const { createClient } = await import("@libsql/client");
-    rawLibSqlDb = createClient({
-      url: "file:pulseground.db",
-    });
+async function getDb() {
+  if (sqliteDbInstance) {
+    return sqliteDbInstance;
   }
-  return rawLibSqlDb;
+
+  const { join } = await import("path");
+  const dbFolder = join(process.cwd(), "db");
+  const { existsSync, mkdirSync } = await import("fs");
+  if (!existsSync(dbFolder)) {
+    mkdirSync(dbFolder, { recursive: true });
+  }
+
+  const { createClient } = await import("@libsql/client");
+  sqliteDbInstance = createClient({
+    url: `file:${join(dbFolder, "pulseground.db")}`,
+  });
+
+  return sqliteDbInstance;
 }
 
-// Main Dynamic Repository Getter
 export async function getDbClient(): Promise<DbClient> {
   if (dbClientInstance) {
     return dbClientInstance;
@@ -624,16 +667,13 @@ export async function getDbClient(): Promise<DbClient> {
 
 // Run schema setup and initial mock seed if database is empty
 export async function initDb() {
-  // Try initializing Supabase (we assume table structure was created via SQL DDL manually in dashboard).
-  // We can seed Supabase if competitors are empty.
   const client = await getDbClient();
   let competitors: any[] = [];
   
   try {
-    competitors = await client.getCompetitors();
+    competitors = await client.getCompetitors("dev_user");
   } catch (err) {
     console.warn("Could not query competitors table. If using Supabase, make sure your tables are created via SQL Editor first.", err);
-    // If SQLite, run table DDL
     if (!(process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY)) {
       console.log("Local SQLite setup - executing DDL migrations...");
       const db = await getDb();
@@ -653,7 +693,8 @@ export async function initDb() {
           positioning TEXT,
           pricingModel TEXT,
           keyFeatures TEXT,
-          activityTrend TEXT
+          activityTrend TEXT,
+          userId TEXT
         );
       `);
 
@@ -672,7 +713,8 @@ export async function initDb() {
           page TEXT NOT NULL,
           beforeEvidence TEXT NOT NULL,
           afterEvidence TEXT NOT NULL,
-          useful INTEGER
+          useful INTEGER,
+          userId TEXT
         );
       `);
 
@@ -686,7 +728,8 @@ export async function initDb() {
           impact TEXT NOT NULL,
           effort TEXT NOT NULL,
           page TEXT NOT NULL,
-          resolved INTEGER DEFAULT 0
+          resolved INTEGER DEFAULT 0,
+          userId TEXT
         );
       `);
 
@@ -700,7 +743,8 @@ export async function initDb() {
           changesDetected INTEGER,
           highPriority INTEGER,
           mediumPriority INTEGER,
-          lowPriority INTEGER
+          lowPriority INTEGER,
+          userId TEXT
         );
       `);
 
@@ -712,14 +756,13 @@ export async function initDb() {
           html_snapshot TEXT,
           screenshot_path TEXT,
           last_scraped_at TEXT NOT NULL,
+          userId TEXT,
           PRIMARY KEY (competitorId, url)
         );
       `);
-      competitors = await client.getCompetitors();
+      competitors = await client.getCompetitors("dev_user");
     } else {
       throw err;
     }
   }
-
-  // Seeding disabled - database starts empty as requested.
 }
