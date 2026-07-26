@@ -100,7 +100,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
               <button
                 onClick={() => {
-                  document.cookie = "sb-access-token=; path=/; max-age=0; SameSite=Lax; Secure";
+                  const isSecure = window.location.protocol === "https:";
+                  document.cookie = `sb-access-token=; path=/; max-age=0; SameSite=Lax;${isSecure ? " Secure;" : ""}`;
                   toast.success("Logged out successfully");
                   window.location.href = "/login";
                 }}

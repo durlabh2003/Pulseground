@@ -37,8 +37,9 @@ function Signup() {
         companyName: companyName.trim(),
       });
       if (res?.session) {
-        // Save Supabase access token in cookie
-        document.cookie = `sb-access-token=${res.session.access_token}; path=/; max-age=${res.session.expires_in}; SameSite=Lax; Secure`;
+        // Save Supabase access token in cookie (Secure only on HTTPS to prevent localhost blocks)
+        const isSecure = window.location.protocol === "https:";
+        document.cookie = `sb-access-token=${res.session.access_token}; path=/; max-age=${res.session.expires_in}; SameSite=Lax;${isSecure ? " Secure;" : ""}`;
         toast.success("Account created successfully!");
         navigate({ to: "/" });
       } else {
